@@ -55,6 +55,13 @@ import com.netaudit.app.model.Finding
 import com.netaudit.app.model.Severity
 import com.netaudit.app.model.SmbEntry
 import com.netaudit.app.scan.ServiceCatalog
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 @Composable
 fun NetAuditApp() {
@@ -129,6 +136,16 @@ private fun HostsScreen(vm: ScanViewModel, ui: UiState) {
             Text(if (ui.scanning) "Varrendo..." else "Varrer a rede")
         }
 
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { vm.openFilesManual() },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Conectar a um IP (arquivos)")
+        }
+
         if (ui.scanning) {
             Spacer(Modifier.height(12.dp))
             val frac = if (ui.progressTotal > 0) ui.progressDone / ui.progressTotal.toFloat() else 0f
@@ -164,7 +181,11 @@ private fun HostsScreen(vm: ScanViewModel, ui: UiState) {
             Spacer(Modifier.height(8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ui.devices) { device ->
-                    DeviceCard(device) { vm.openDetail(device) }
+                    DeviceCard(
+                        device = device,
+                        onClick = { vm.openDetail(device) },
+                        onFiles = { vm.openFiles(device, fromDetail = false) }
+                    )
                 }
             }
         }
@@ -172,14 +193,14 @@ private fun HostsScreen(vm: ScanViewModel, ui: UiState) {
 }
 
 @Composable
-private fun DeviceCard(device: Device, onClick: () -> Unit) {
+private fun DeviceCard(device: Device, onClick: () -> Unit, onFiles: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(14.dp),
+            Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -209,6 +230,13 @@ private fun DeviceCard(device: Device, onClick: () -> Unit) {
                     )
                 }
             }
+            IconButton(onClick = onFiles) {
+                Icon(
+                    Icons.Filled.FolderShared,
+                    contentDescription = "Arquivos",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
             Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -234,7 +262,7 @@ private fun DetailScreen(vm: ScanViewModel, ui: UiState) {
         }
 
         item {
-            OutlinedButton(onClick = { vm.openFiles(device) }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { vm.openFiles(device, fromDetail = true) }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Ver arquivos compartilhados (SMB)")
@@ -329,13 +357,66 @@ private fun severityColor(severity: Severity): Color = when (severity) {
 private fun FilesScreen(vm: ScanViewModel, ui: UiState) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
 
-        Text(
-            ui.smbUrl ?: "",
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(4.dp))
+        // Formulário de conexão
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                OutlinedTextField(
+                    value = ui.smbHost,
+                    onValueChange = vm::setSmbHost,
+                    label = { Text("IP do aparelho") },
+                    placeholder = { Text("192.168.1.10") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    OutlinedTextField(
+                        value = ui.smbUser,
+                        onValueChange = vm::setSmbUser,
+                        label = { Text("Usuário") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(
+                        value = ui.smbPass,
+                        onValueChange = vm::setSmbPass,
+                        label = { Text("Senha") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { vm.connect() },
+                    enabled = !ui.smbLoading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Conectar")
+                }
+                Text(
+                    "Deixe usuário e senha em branco para tentar acesso aberto. Para entrar num PC/NAS protegido, use o login daquele aparelho. Celulares normalmente não compartilham arquivos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        ui.smbUrl?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Text(
             "Baixados vão para: ${vm.downloadPath()}",
             style = MaterialTheme.typography.bodySmall,
@@ -347,7 +428,7 @@ private fun FilesScreen(vm: ScanViewModel, ui: UiState) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Conectando ao compartilhamento...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Conectando...", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -367,14 +448,17 @@ private fun FilesScreen(vm: ScanViewModel, ui: UiState) {
             Spacer(Modifier.height(10.dp))
         }
 
-        if (!ui.smbLoading && ui.smbEntries.isEmpty() && ui.smbError == null) {
+        if (ui.smbConnected && !ui.smbLoading && ui.smbEntries.isEmpty() && ui.smbError == null) {
             Text(
-                "Pasta vazia ou sem itens acessíveis sem senha.",
+                "Nada acessível aqui sem login. Preencha usuário e senha do aparelho e toque em Conectar.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             items(ui.smbEntries) { entry ->
                 SmbRow(entry) { vm.download(entry) }
             }

@@ -16,7 +16,6 @@ import com.netaudit.app.scan.WeaknessAnalyzer
 import com.netaudit.app.smb.SmbRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class Screen { HOSTS, DETAIL, FILES }
@@ -37,6 +36,11 @@ data class UiState(
     val findings: List<Finding> = emptyList(),
 
     // navegador SMB
+    val smbHost: String = "",
+    val smbUser: String = "",
+    val smbPass: String = "",
+    val smbFromDetail: Boolean = false,
+    val smbConnected: Boolean = false,
     val smbLoading: Boolean = false,
     val smbUrl: String? = null,
     val smbRootUrl: String? = null,
@@ -119,23 +123,63 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- SMB ----
 
-    fun openFiles(device: Device) {
-        val root = smb.rootUrl(device.ip)
+    /** Abre a tela de arquivos para um aparelho já conhecido e tenta conexão guest. */
+    fun openFiles(device: Device, fromDetail: Boolean) {
         ui = ui.copy(
             screen = Screen.FILES,
-            smbRootUrl = root,
-            smbUrl = root,
+            smbHost = device.ip,
+            smbUser = "",
+            smbPass = "",
+            smbFromDetail = fromDetail,
+            smbConnected = false,
+            smbRootUrl = null,
+            smbUrl = null,
             smbEntries = emptyList(),
             smbError = null,
             smbMessage = null
         )
+        connect()
+    }
+
+    /** Abre a tela de arquivos em branco, para digitar um IP na mão. */
+    fun openFilesManual() {
+        ui = ui.copy(
+            screen = Screen.FILES,
+            smbHost = "",
+            smbUser = "",
+            smbPass = "",
+            smbFromDetail = false,
+            smbConnected = false,
+            smbRootUrl = null,
+            smbUrl = null,
+            smbEntries = emptyList(),
+            smbError = null,
+            smbMessage = null
+        )
+    }
+
+    fun setSmbHost(v: String) { ui = ui.copy(smbHost = v) }
+    fun setSmbUser(v: String) { ui = ui.copy(smbUser = v) }
+    fun setSmbPass(v: String) { ui = ui.copy(smbPass = v) }
+
+    /** Conecta usando o host e as credenciais atuais. */
+    fun connect() {
+        val host = ui.smbHost.trim()
+        if (host.isBlank()) {
+            ui = ui.copy(smbError = "Digite o IP do aparelho (ex.: 192.168.1.10).")
+            return
+        }
+        val root = smb.rootUrl(host)
+        ui = ui.copy(smbRootUrl = root, smbConnected = true)
         loadSmb(root)
     }
 
     fun loadSmb(url: String) {
         ui = ui.copy(smbLoading = true, smbUrl = url, smbError = null, smbMessage = null)
+        val user = ui.smbUser.trim()
+        val pass = ui.smbPass
         viewModelScope.launch {
-            val result = smb.list(url)
+            val result = smb.list(url, user, pass)
             ui = result.fold(
                 onSuccess = { entries ->
                     ui.copy(smbLoading = false, smbEntries = entries, smbError = null)
@@ -152,14 +196,18 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun smbUp() {
-        val current = ui.smbUrl ?: return
-        val root = ui.smbRootUrl ?: return
-        if (current.trimEnd('/') == root.trimEnd('/')) {
-            ui = ui.copy(screen = Screen.DETAIL)
+        val current = ui.smbUrl
+        val root = ui.smbRootUrl
+        if (current == null || root == null || !ui.smbConnected) {
+            // ainda no formulário de conexão: volta para a tela anterior
+            ui = ui.copy(screen = if (ui.smbFromDetail) Screen.DETAIL else Screen.HOSTS)
             return
         }
-        val trimmed = current.trimEnd('/')
-        val parent = trimmed.substringBeforeLast('/') + "/"
+        if (current.trimEnd('/') == root.trimEnd('/')) {
+            ui = ui.copy(screen = if (ui.smbFromDetail) Screen.DETAIL else Screen.HOSTS)
+            return
+        }
+        val parent = current.trimEnd('/').substringBeforeLast('/') + "/"
         loadSmb(parent)
     }
 
@@ -169,8 +217,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         ui = ui.copy(smbLoading = true, smbMessage = null, smbError = null)
+        val user = ui.smbUser.trim()
+        val pass = ui.smbPass
         viewModelScope.launch {
-            val result = smb.download(entry.url, downloadDir)
+            val result = smb.download(entry.url, downloadDir, user, pass)
             ui = result.fold(
                 onSuccess = { f ->
                     ui.copy(smbLoading = false, smbMessage = "Baixado: ${f.name}")
@@ -185,12 +235,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private fun friendlySmbError(e: Throwable): String {
         val msg = e.message ?: e.javaClass.simpleName
         return when {
-            msg.contains("Logon failure", true) || msg.contains("Access is denied", true) ->
-                "Esse compartilhamento pede usuário e senha (não é aberto)."
+            msg.contains("Logon failure", true) || msg.contains("Access is denied", true) ||
+                msg.contains("STATUS_LOGON_FAILURE", true) ->
+                "Usuário ou senha incorretos (ou o compartilhamento exige login)."
+            msg.contains("STATUS_ACCESS_DENIED", true) ->
+                "Acesso negado. Tente com o usuário e a senha desse aparelho."
             msg.contains("timed out", true) || msg.contains("timeout", true) ->
-                "Sem resposta. O aparelho pode não ter compartilhamento SMB ativo."
+                "Sem resposta. O aparelho pode não compartilhar arquivos (ex.: celular) ou o SMB está desligado."
             msg.contains("refused", true) ->
-                "Conexão recusada — o SMB parece estar desligado neste aparelho."
+                "Conexão recusada — o compartilhamento de arquivos (SMB) parece estar desligado."
             else -> msg
         }
     }
